@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>New Appointment</title>
+  </head>
+  <body style="font-family: Arial; max-width: 780px; margin: 40px auto">
+    <div
+      style="display: flex; justify-content: space-between; align-items: center"
+    >
+      <div>
+        <h2 style="margin: 0">Create Appointment</h2>
+        <div style="color: #666; margin-top: 6px">
+          Logged in as <b><%= me.name %></b> (@<%= me.username %>) — TZ:
+          <b><%= me.preferred_timezone %></b>
+        </div>
+      </div>
+      <a href="/appointments">← Back</a>
+    </div>
+
+    <hr style="margin: 18px 0" />
+
+    <% if (error) { %>
+    <p style="color: red"><%= error %></p>
+    <% } %>
+
+    <form method="POST" action="/appointments">
+      <label>Title</label><br />
+      <input
+        name="title"
+        required
+        value="<%= form.title || '' %>"
+        style="width: 100%; padding: 10px; margin: 8px 0"
+      />
+
+      <div style="margin-bottom: 12px">
+        <label>Date</label><br />
+        <input
+          type="date"
+          id="dateInput"
+          name="date"
+          required
+          style="
+            padding: 10px;
+            margin: 8px 0 0 0;
+            width: 220px;
+            border: 1px solid #ccc;
+            border-radius: 6px;
+            font-size: 14px;
+          "
+        />
+      </div>
+
+      <div style="display: flex; gap: 16px; align-items: flex-start">
+        <div>
+          <label>Start Time</label><br />
+          <input
+            type="time"
+            id="startTimeInput"
+            name="start_time"
+            required
+            step="300"
+            style="
+              padding: 10px;
+              margin: 8px 0 0 0;
+              width: 220px;
+              border: 1px solid #ccc;
+              border-radius: 6px;
+              font-size: 14px;
+            "
+          />
+        </div>
+
+        <div>
+          <label>End Time</label><br />
+          <input
+            type="time"
+            id="endTimeInput"
+            name="end_time"
+            required
+            step="300"
+            style="
+              padding: 10px;
+              margin: 8px 0 0 0;
+              width: 220px;
+              border: 1px solid #ccc;
+              border-radius: 6px;
+              font-size: 14px;
+            "
+          />
+        </div>
+      </div>
+
+      <br /><br />
+      <label>Invite participants</label><br />
+      <select
+        id="participants"
+        name="participants"
+        multiple
+        size="6"
+        style="width: 100%; padding: 10px"
+      >
+        <% users.forEach(u => { %>
+        <option value="<%= u.id %>">
+          <%= u.name %> (@<%= u.username %>) — <%= u.preferred_timezone %>
+        </option>
+        <% }) %>
+      </select>
+
+      <div
+        id="availabilityBox"
+        style="
+          margin-top: 12px;
+          padding: 10px;
+          border: 1px solid #ddd;
+          border-radius: 8px;
+        "
+      >
+        <div style="color: #666">
+          Availability converted to your timezone:
+          <b><%= me.preferred_timezone %></b>
+        </div>
+
+        <ul
+          id="availabilityList"
+          style="margin: 8px 0 0; padding-left: 18px"
+        ></ul>
+        <div id="overlapInfo" style="margin-top: 8px; font-weight: bold"></div>
+      </div>
+
+      <br />
+      <button type="submit" style="padding: 10px 14px">Create</button>
+    </form>
+
+    <script>
+      const participantsEl = document.getElementById("participants");
+      const dateEl = document.getElementById("dateInput");
+      const startTimeEl = document.getElementById("startTimeInput");
+      const endTimeEl = document.getElementById("endTimeInput");
+
+      const listEl = document.getElementById("availabilityList");
+      const overlapEl = document.getElementById("overlapInfo");
+
+      function selectedIds() {
+        return Array.from(participantsEl.selectedOptions).map((o) => o.value);
+      }
+
+      function startISO() {
+        if (!dateEl.value || !startTimeEl.value) return null;
+        return `${dateEl.value}T${startTimeEl.value}`; // YYYY-MM-DDTHH:mm
+      }
+
+      function endISO() {
+        if (!dateEl.value || !endTimeEl.value) return null;
+        return `${dateEl.value}T${endTimeEl.value}`;
+      }
+
+      async function refreshAvailability() {
+        const ids = selectedIds();
+        const meId = "<%= me.id %>";
+        if (!ids.includes(meId)) ids.push(meId);
+
+        const s = startISO();
+        const e = endISO();
+
+        listEl.innerHTML = "";
+        overlapEl.textContent = "";
+
+        if (!s || !e || ids.length === 0) return;
+
+        try {
+          const res = await fetch(
+            `/api/availability?start=${encodeURIComponent(
+              s
+            )}&end=${encodeURIComponent(e)}&userIds=${encodeURIComponent(
+              ids.join(",")
+            )}`
+          );
+
+          const contentType = res.headers.get("content-type") || "";
+          if (!contentType.includes("application/json")) {
+            overlapEl.textContent =
+              "Failed to load availability (not logged in?).";
+            return;
+          }
+
+          const data = await res.json();
+
+          const meId = "<%= me.id %>";
+
+          const sortedUsers = [...data.users].sort((a, b) => {
+            if (String(a.id) === String(meId)) return -1;
+            if (String(b.id) === String(meId)) return 1;
+            return 0;
+          });
+
+          sortedUsers.forEach((u) => {
+            const li = document.createElement("li");
+            li.textContent = u.label + (u.selectionOk ? " ✓" : " ✗");
+            li.style.color = u.selectionOk ? "green" : "red";
+
+            if (String(u.id) === String(meId)) {
+              li.style.fontWeight = "700";
+              li.textContent = "You (creator) — " + li.textContent;
+            }
+
+            listEl.appendChild(li);
+          });
+
+          if (data.overlap) {
+            overlapEl.textContent = `Common working-hours overlap: ${data.overlap.start}–${data.overlap.end} (${data.overlap.tz})`;
+          } else {
+            overlapEl.textContent =
+              "No common working-hours overlap on this date.";
+          }
+        } catch (e) {
+          overlapEl.textContent = "Failed to load availability.";
+        }
+      }
+
+      participantsEl.addEventListener("change", refreshAvailability);
+      dateEl.addEventListener("change", refreshAvailability);
+      startTimeEl.addEventListener("change", refreshAvailability);
+      endTimeEl.addEventListener("change", refreshAvailability);
+
+      refreshAvailability();
+    </script>
+  </body>
+</html>
